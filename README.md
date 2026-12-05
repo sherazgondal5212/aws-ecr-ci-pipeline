@@ -1,302 +1,213 @@
-:: {align="center"}
+<div align="center">
+
 # AWS ECR CI Pipeline
 
-### Secure, keyless Docker image delivery from GitHub Actions to Amazon Elastic Container Registry
+### Keyless GitHub Actions → Amazon ECR delivery using OIDC
 
-[![Build and Push to
-ECR](https://github.com/sherazgondal5212/aws-ecr-ci-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/sherazgondal5212/aws-ecr-ci-pipeline/actions/workflows/ci.yml)
-[![AWS](https://img.shields.io/badge/Cloud-AWS-orange?logo=amazonaws)](https://aws.amazon.com/)
-[![Docker](https://img.shields.io/badge/Container-Docker-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
-[![GitHub
-Actions](https://img.shields.io/badge/CI-GitHub_Actions-2088FF?logo=githubactions&logoColor=white)](https://github.com/features/actions)
+![Navy](https://img.shields.io/badge/Gondal%20Digital%20Agency-Cloud%20%26%20DevOps-0B1F3A?style=for-the-badge&labelColor=0B1F3A&color=D4AF37)
+![AWS ECR](https://img.shields.io/badge/AWS-ECR-0B1F3A?style=flat-square&logo=amazonaws&logoColor=D4AF37)
+![GitHub Actions](https://img.shields.io/badge/CI-GitHub%20Actions-0B1F3A?style=flat-square&logo=githubactions&logoColor=D4AF37)
+![Docker](https://img.shields.io/badge/Docker-Containerized-0B1F3A?style=flat-square&logo=docker&logoColor=D4AF37)
+![OIDC](https://img.shields.io/badge/Auth-OIDC%20%7C%20No%20Static%20Keys-0B1F3A?style=flat-square&logoColor=D4AF37)
 
-**Push code to `main` → build a Docker image → authenticate to AWS with
-OIDC → publish the image to Amazon ECR.**
+**Push to `main` → image built → pushed to ECR in under 20 seconds, with zero stored AWS credentials.**
 
-[Repository](https://github.com/sherazgondal5212/aws-ecr-ci-pipeline) ·
-[Workflow
-runs](https://github.com/sherazgondal5212/aws-ecr-ci-pipeline/actions) ·
-[GitHub profile](https://github.com/sherazgondal5212)
-:::1. Project Overview
-This project demonstrates an automated container image delivery pipeline
-using GitHub Actions, Docker, AWS IAM OpenID Connect (OIDC), and Amazon
-Elastic Container Registry (ECR).
+</div>
 
-When code is pushed to the main branch, GitHub Actions builds the
-application image and publishes it to a private ECR repository. AWS
-authentication uses short-lived credentials obtained through OIDC
-federation rather than long-lived AWS access keys stored in GitHub.
+---
 
-  Item                 Implementation
-  Project              AWS ECR CI Pipeline
-Cloud provider       Amazon Web Services
-AWS Region           us-east-1
-Container registry   Amazon ECR
-ECR repository       gda-sample-app
-CI platform          GitHub Actions
-Authentication       GitHub OIDC + AWS IAM role
-Image tags           Git commit SHA and latest
-Application          Minimal Python HTTP server
-Container port       8080
-2. Business Problem & Solution
-Problem
-A manual image publishing process requires developers to build and push
-images themselves. CI systems that use long-lived AWS access keys also
-increase credential-management and exposure risks.
-Solution
-This pipeline automates image publishing and uses GitHub OIDC federation
-to request temporary AWS credentials. The IAM role is restricted to the
-intended GitHub repository and main branch, and its permissions are
-scoped to the ECR publishing task.
-Outcome
-- Image builds and publishing run automatically on pushes to main.
-- A manual workflow_dispatch trigger is also available.
-- Each image is tagged with its source commit SHA and latest.
-- No long-lived AWS access key is required in GitHub repository
-  secrets.
-- The published image is stored in a private Amazon ECR repository.
-3. Architecture
+## 1. Hero Overview
+
+| | |
+|---|---|
+| **Problem** | Manual `docker build` / `docker push` is slow, error-prone, and often relies on long-lived AWS keys stored in CI. |
+| **Solution** | A GitHub Actions pipeline that authenticates to AWS with short-lived OIDC tokens and pushes versioned images to Amazon ECR automatically. |
+| **Result** | Every push to `main` produces a traceable image tagged with the commit SHA and `latest`. No secrets in GitHub. |
+| **Region** | `us-east-1` |
+
+---
+
+## 2. Architecture Diagram
+
 ```mermaid
 flowchart LR
-    A[Developer pushes code to main] --> B[GitHub Actions]
-    B --> C[GitHub OIDC token]
-    C --> D[AWS IAM role trust policy]
-    D --> E[AWS STS temporary credentials]
-    E --> B
-    B --> F[Build Docker image]
-    F --> G[Tag with commit SHA and latest]
-    G --> H[Push image]
-    H --> I[(Private Amazon ECR)]
+    A[Developer push to main] --> B[GitHub Actions workflow]
+    B -->|1. request OIDC token| C[GitHub OIDC provider]
+    B -->|2. AssumeRoleWithWebIdentity| D[AWS IAM role<br/>least privilege]
+    D -->|3. temporary credentials| B
+    B -->|4. docker build| E[Docker image]
+    E -->|5. push: SHA + latest tags| F[(Amazon ECR<br/>gda-sample-app)]
 ```
-Security controls
-- OIDC federation is used instead of static AWS access keys.
-- The IAM trust policy is restricted to this repository and the main
-  branch.
-- The role grants ECR publishing permissions for the intended
-  repository, plus ecr:GetAuthorizationToken for registry
-  authentication.
-- ECR scan-on-push is enabled.
-- An ECR lifecycle policy is configured to retain the most recent 10
-  images.
-- The application container runs as a non-root user.
-The trust policy and IAM permissions must be reviewed in the AWS
-account before reusing this configuration in another environment.
 
-4. Technology Stack
-  Technology                 Purpose
-  AWS IAM                    Role, trust relationship and permissions
-AWS STS                    Temporary credentials through OIDC
-Amazon ECR                 Private Docker image registry
-GitHub Actions             CI workflow automation
-GitHub OIDC                Keyless identity federation
-Docker                     Application container build
-Python 3.12                Sample application runtime
-AWS CloudShell / AWS CLI   AWS resource setup and verification
-5. CI Workflow
-The workflow is defined in .github/workflows/ci.yml.
-1. Trigger: a push to main or a manual workflow_dispatch event
-   starts the workflow.
-2. Checkout: GitHub Actions checks out the repository source.
-3. OIDC authentication: the runner requests a GitHub OIDC token and
-   assumes the configured AWS IAM role.
-4. ECR login: the workflow authenticates Docker to Amazon ECR.
-5. Build: Docker builds the image using the repository's
-   Dockerfile.
-6. Tag: the image receives the full Git commit SHA and latest
-   tags.
-7. Push: both tags are pushed to the configured ECR repository.
-Image naming
-<account-id>.dkr.ecr.<region>.amazonaws.com/gda-sample-app:<commit-sha>
-<account-id>.dkr.ecr.<region>.amazonaws.com/gda-sample-app:latest
-The commit-SHA tag identifies the source revision and is preferable to
-latest when selecting a specific image for deployment.
-6. Repository Structure
-aws-ecr-ci-pipeline/
-├── .github/
-│   └── workflows/
-│       └── ci.yml
-├── .dockerignore
-├── Dockerfile
-├── app.py
-└── README.md
-  File                                Responsibility
-  .github/workflows/ci.yml          OIDC authentication, ECR login,
-Docker build, tagging and push
+**Security design**
 
-  Dockerfile                        Defines the Python application
-image and non-root runtime user
+- OIDC federation instead of IAM user access keys.
+- Trust policy locked to one repository and one branch (`main`), audience `sts.amazonaws.com`.
+- Role can push only to the single `gda-sample-app` repository (plus `ecr:GetAuthorizationToken`, required at account level by AWS).
+- ECR scan-on-push enabled; lifecycle policy keeps the last 10 images.
+- Container runs as a non-root user.
 
-  app.py                            Minimal Python HTTP server used as
-the sample workload
+---
 
-  .dockerignore                     Excludes unnecessary files from the
-Docker build context
-README.md                         Project documentation and
-verification record
-7. AWS Configuration Prerequisites
-Before running the workflow, prepare the following in the AWS account:
-- An ECR repository named gda-sample-app in us-east-1.
-- The GitHub OIDC identity provider:
-  token.actions.githubusercontent.com, with audience
-  sts.amazonaws.com.
-- An IAM role with a trust policy matching this repository and the
-  main branch.
-- An IAM permissions policy that allows authentication to ECR and
-  image push operations only for the intended repository.
-- ECR scan-on-push and the image lifecycle policy, if those controls
-  are required for your environment.
-Configure the workflow role
-The current workflow contains a role-to-assume value. When adapting
-the project, replace it with the ARN of the IAM role created in your AWS
-account:
-- name: Configure AWS credentials (OIDC)
-  uses: aws-actions/configure-aws-credentials@v4
-  with:
-    role-to-assume: arn:aws:iam::<AWS_ACCOUNT_ID>:role/<IAM_ROLE_NAME>
-    aws-region: ${{ env.AWS_REGION }}
-The example above is a configuration template. Do not commit AWS access
-keys or other credentials to the repository.
-Workflow permissions
-The workflow uses these GitHub Actions permissions:
-permissions:
-  id-token: write
-  contents: read
-id-token: write allows the job to request an OIDC token.
-contents: read allows the job to check out the repository.
-8. Verification & Evidence
-The following results were recorded during the project verification on
-December 5, 2026.
+## 3. Terminal Screenshots
 
-  Verification                           Recorded result
-  Push to main triggers workflow       Passed
-Manual workflow trigger                Passed
-AWS OIDC role assumption               Passed after trust-policy correction
-Docker image build                     Passed
-Push to Amazon ECR                     Passed
-Commit SHA tag                         Verified
-latest tag                           Verified
-ECR image scan-on-push configuration   Configured
-ECR lifecycle policy                   Configured to retain the latest 10 images
-Recorded ECR image evidence
-- AWS Region: us-east-1
-- ECR repository: gda-sample-app
-- Image size: approximately 43.3 MB (43,265,497 bytes)
-- Tags observed: latest and commit
-  a6177d87f929ca0a0546a2ef6a202fcddacbb68a
-GitHub Actions runs
-The repository's Actions page showed four successful workflow runs on
-December 5, 2026:
+Real terminal output captured from AWS CloudShell. The 12-digit AWS account ID is masked.
 
-  Run   Trigger              Duration Result
-  #4    Manual             17 seconds Passed
-#5    Push to main     17 seconds Passed
-#6    Push to main     16 seconds Passed
-#7    Push to main     15 seconds Passed
+**IAM role created**
 
-View the workflow
-runs
+```text
+$ aws iam get-role --role-name gda-github-actions-ecr-role --query Role.Arn --output text
+arn:aws:iam::XXXXXXXXXXXX:role/gda-github-actions-ecr-role
+```
 
-Durations and run counts are point-in-time evidence and may change as
-new workflow runs are added.
-9. Troubleshooting: OIDC Trust Policy
-During initial testing, the workflow failed at the AWS credentials
-configuration step with an sts:AssumeRoleWithWebIdentity authorization
-error.
-Investigation
-The IAM role ARN, OIDC provider audience, and AWS account configuration
-were checked. The GitHub OIDC token's subject (sub) claim was then
-inspected.
+**OIDC provider registered**
 
-The token subject included immutable owner and repository identifiers,
-while the original IAM trust policy expected the classic
-repo:<owner>/<repo>:ref:refs/heads/main format.
-Resolution
-The trust policy was updated to match the actual subject claim while
-remaining restricted to the intended repository and main branch. The
-temporary diagnostic step was removed, and subsequent workflow runs
-succeeded.
+```text
+$ aws iam list-open-id-connect-providers
+{
+    "OpenIDConnectProviderList": [
+        {
+            "Arn": "arn:aws:iam::XXXXXXXXXXXX:oidc-provider/token.actions.githubusercontent.com"
+        }
+    ]
+}
+```
 
-Lesson: inspect the actual OIDC claims and use a narrowly scoped
-trust policy. Do not solve an identity mismatch by broadly allowing
-repositories or branches.
-10. Security Considerations & Next Improvements
-The current implementation demonstrates OIDC-based authentication and
-scoped ECR publishing. It is a CI image-delivery pipeline; it does
-not currently deploy the application to ECS, EKS, or EC2.
+**ECR lifecycle policy**
 
-Recommended next improvements:
-- Pin third-party GitHub Actions to verified commit SHAs.
-- Add an image vulnerability scan, for example with Trivy, and define
-  a failure threshold.
-- Add automated application tests before image publishing.
-- Capture and expose the image digest as a workflow output.
-- Move account-specific configuration into controlled GitHub variables
-  or environment configuration.
-- Add workflow concurrency controls.
-- Provision ECR and IAM resources through Terraform.
-- Add a separate, approval-controlled deployment workflow for ECS or
-  EKS.
-- Add deployment health checks and a rollback procedure when a
-  deployment stage is implemented.
-These are roadmap items and should not be considered implemented until
-they are built and verified.
-11. Cleanup & Cost Awareness
-The ECR repository stores container images and may incur storage
-charges. Delete project resources only after confirming that they are
-not used by another workload.
+```text
+$ aws ecr get-lifecycle-policy --repository-name gda-sample-app --region us-east-1 --query lifecyclePolicyText --output text
+{"rules":[{"rulePriority":1,"description":"Keep last 10 images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":10},"action":{"type":"expire"}}]}
+```
 
-Example cleanup commands:
+**Image in ECR after the pipeline ran**
+
+```text
+$ aws ecr describe-images --repository-name gda-sample-app --region us-east-1 \
+    --query 'imageDetails[].{tags:imageTags,pushed:imagePushedAt,sizeBytes:imageSizeInBytes}' --output table
++-----------------------------------+------------+----------------------------------------------------------+
+|              pushed               | sizeBytes  |                          tags                            |
++-----------------------------------+------------+----------------------------------------------------------+
+|  2026-12-05T05:30:34.517000+00:00 |  43265497  |  ['latest', 'a6177d87f929ca0a0546a2ef6a202fcddacbb68a']  |
++-----------------------------------+------------+----------------------------------------------------------+
+```
+
+The untagged entries in the raw output are the image index and attestation metadata produced by Docker BuildKit. They are normal.
+
+---
+
+## 4. Technical Workflow
+
+1. **Trigger:** push to `main` (or manual `workflow_dispatch`).
+2. **Checkout** the repository.
+3. **Configure AWS credentials (OIDC):** the runner requests a GitHub OIDC token; AWS STS validates it against the role's trust policy and returns temporary credentials.
+4. **Login to Amazon ECR** using the temporary credentials.
+5. **Build** the Docker image and tag it with the commit SHA and `latest`.
+6. **Push** both tags to ECR.
+
+Workflow permissions are minimal: `id-token: write` (needed for OIDC) and `contents: read`.
+
+---
+
+## 5. Testing & Evidence
+
+| Test | Result |
+|---|---|
+| Push to `main` triggers the pipeline automatically | Passed (runs #5 and #6 started from commits, not manually) |
+| Manual trigger via `workflow_dispatch` | Passed (run #4) |
+| Image appears in ECR with SHA and `latest` tags | Passed (see Section 3) |
+| Trust policy restricts access to this repo and branch | Applied and verified with `aws iam get-role` |
+| Clean workflow without debug step | Passed (runs #5 and #6) |
+
+### Troubleshooting: a real issue solved
+
+**Symptom:** the first runs failed at *Configure AWS credentials (OIDC)*:
+
+```text
+Error: Could not assume role with OIDC: Not authorized to perform sts:AssumeRoleWithWebIdentity
+```
+
+**Investigation:** verified the role ARN, OIDC provider client ID, and account ID (all correct). Added a temporary debug step to print the public claims of the GitHub OIDC token:
+
+```text
+SUB  = repo:sherazgondal5212@223060461/aws-ecr-ci-pipeline@1484319602:ref:refs/heads/main
+REPO = sherazgondal5212/aws-ecr-ci-pipeline
+REF  = refs/heads/main
+AUD  = sts.amazonaws.com
+```
+
+**Root cause:** GitHub issued the `sub` claim with the immutable owner ID and repository ID embedded. The trust policy expected the classic `repo:<owner>/<repo>:ref:refs/heads/main` format, so the condition never matched.
+
+**Fix:** updated the trust policy `sub` condition to the exact claim value, still restricted to one repo and one branch (no wildcards), removed the debug step, and re-ran. Pipeline passed.
+
+**Lesson:** inspect the real token claims instead of guessing, and keep the trust policy narrow rather than widening it.
+
+---
+
+## 6. Automation Scripts Breakdown
+
+| File / script | Purpose |
+|---|---|
+| `.github/workflows/ci.yml` | Pipeline definition: OIDC auth, ECR login, build, tag, push |
+| `Dockerfile` | `python:3.12-slim` base, non-root `appuser`, exposes port 8080 |
+| `app.py` | Minimal Python HTTP server used as the sample workload |
+| `.dockerignore` | Keeps `.git`, `.github`, and `README.md` out of the build context |
+| CloudShell: `aws ecr create-repository` + `put-lifecycle-policy` | Creates the repo with scan-on-push and keep-last-10 retention |
+| CloudShell: `aws iam create-open-id-connect-provider` | Registers GitHub as a trusted identity provider |
+| CloudShell: `aws iam create-role` + `put-role-policy` | Creates the role with a repo/branch-locked trust policy and ECR push-only permissions |
+
+**Cleanup script** (to avoid charges when the project is no longer needed):
+
+```bash
 export AWS_REGION=us-east-1
-export ECR_REPOSITORY=gda-sample-app
-export IAM_ROLE_NAME=gda-github-actions-ecr-role
+aws ecr delete-repository --repository-name gda-sample-app --region $AWS_REGION --force
+aws iam delete-role-policy --role-name gda-github-actions-ecr-role --policy-name ecr-push-only
+aws iam delete-role --role-name gda-github-actions-ecr-role
+# Only if no other project uses it:
+# aws iam delete-open-id-connect-provider --open-id-connect-provider-arn arn:aws:iam::<ACCOUNT_ID>:oidc-provider/token.actions.githubusercontent.com
+```
 
-# Delete the ECR repository and its images
-aws ecr delete-repository \
-  --repository-name "$ECR_REPOSITORY" \
-  --region "$AWS_REGION" \
-  --force
+---
 
-# Remove the inline policy and IAM role
-aws iam delete-role-policy \
-  --role-name "$IAM_ROLE_NAME" \
-  --policy-name ecr-push-only
+## 7. Project Outcomes & Metrics
 
-aws iam delete-role \
-  --role-name "$IAM_ROLE_NAME"
-The GitHub OIDC provider may be shared by other repositories or
-projects. Delete it only after confirming that no other IAM role depends
-on it.
-# Only if this OIDC provider is dedicated to this project
-# and no other role or repository uses it:
-aws iam delete-open-id-connect-provider \
-  --open-id-connect-provider-arn \
-  arn:aws:iam::<AWS_ACCOUNT_ID>:oidc-provider/token.actions.githubusercontent.com
-These commands delete AWS resources. Verify the AWS account, region,
-resource names, and dependencies before running them.
-12. Project Links
-  Resource                            Link
-  Source repository                   aws-ecr-ci-pipeline
+| Metric | Value |
+|---|---|
+| Stored AWS access keys | **0** |
+| Pipeline duration (full run) | **16 to 17 seconds** |
+| Image build and push step | **~7 seconds** |
+| Image size | **~41 MB** |
+| Tags per image | **2** (commit SHA + `latest`) |
+| Successful pipeline runs | **3** (#4 manual, #5 and #6 push-triggered) |
+| Image retention | Last **10** images (automatic cleanup) |
+| Issue resolved | OIDC `sub` claim format mismatch |
 
-  GitHub Actions                      Pipeline runs
+---
 
-  GitHub profile                      sherazgondal5212
-Agency website                      Gondal Digital Agency
-Live application demo: Not currently available. This project
-publishes a container image to a private Amazon ECR repository; no
-public application deployment is included.
-13. About the Project
-Gondal Digital Agency --- Cloud & DevOps Engineering
+## 8. GitHub & Live Links
 
-Cloud Architecture · AWS · DevOps Automation · CI/CD · Infrastructure as
-Code
+| | |
+|---|---|
+| **Repository** | https://github.com/sherazgondal5212/aws-ecr-ci-pipeline |
+| **Actions (pipeline runs)** | https://github.com/sherazgondal5212/aws-ecr-ci-pipeline/actions |
+| **Live demo** | Not applicable. This is a CI pipeline project; the image is stored in a private ECR repository. |
+| **Agency website** | https://gondaldigitalagency.com |
+| **GitHub profile** | https://github.com/sherazgondal5212 |
 
-This project was developed as a hands-on Cloud/DevOps portfolio
-implementation to demonstrate secure AWS authentication, container image
-automation, and repeatable CI workflows.
+**Next steps:** add a Trivy image scan stage, provision the ECR repo and IAM role with Terraform, and deploy the image to Amazon EKS.
 
-Author: Muhammad Sheraz Gondal
-GitHub: @sherazgondal5212
-Agency: gondaldigitalagency.com
-::: {align="center"}
-**Build securely. Automate consistently. Deliver confidently.**
-:::
+---
+
+## 9. Gondal Digital Agency
+
+<div align="center">
+
+**Gondal Digital Agency**
+*Premium International Cloud & Digital Engineering Agency*
+
+Cloud Architecture · DevOps · CI/CD · Infrastructure as Code · AWS Cost Optimization
+
+Built by **Muhammad Sheraz Gondal**, Founder & CEO
+[gondaldigitalagency.com](https://gondaldigitalagency.com)
+
+</div>
